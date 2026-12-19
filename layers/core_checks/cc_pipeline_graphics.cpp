@@ -104,8 +104,7 @@ bool CoreChecks::ValidateGraphicsPipeline(const vvl::Pipeline& pipeline, const v
             skip |= ValidateGraphicsPipelineBlendEnable(pipeline, *rp_state, *subpass_desc, create_info_loc);
 
             if (subpass_desc->viewMask != 0) {
-                skip |= ValidateMultiViewShaders(pipeline, create_info_loc.dot(Field::pSubpasses, subpass).dot(Field::viewMask),
-                                                 subpass_desc->viewMask, false);
+                skip |= ValidateMultiViewShaders(pipeline, create_info_loc.dot(Field::renderPass), subpass_desc->viewMask, false);
             }
         }
     }
@@ -337,7 +336,7 @@ bool CoreChecks::ValidatePipelineLibraryCreateInfo(const vvl::Pipeline& pipeline
                                  "%s is %s.",
                                  string_VkGraphicsPipelineLibraryFlagsEXT(lib->graphics_lib_type).c_str(),
                                  string_VkPipelineCreateFlags2(lib_pipeline_flags).c_str(), gpl_flags_loc.Fields().c_str(),
-                                 string_VkPipelineCreateFlags2(gpl_info->flags).c_str(), flags_loc.Fields().c_str(),
+                                 string_VkGraphicsPipelineLibraryFlagsEXT(gpl_info->flags).c_str(), flags_loc.Fields().c_str(),
                                  string_VkPipelineCreateFlags2(pipeline_flags).c_str());
             }
         } else {
@@ -354,7 +353,7 @@ bool CoreChecks::ValidatePipelineLibraryCreateInfo(const vvl::Pipeline& pipeline
                                  "%s is %s.",
                                  string_VkGraphicsPipelineLibraryFlagsEXT(lib->graphics_lib_type).c_str(),
                                  string_VkPipelineCreateFlags2(lib_pipeline_flags).c_str(), gpl_flags_loc.Fields().c_str(),
-                                 string_VkPipelineCreateFlags2(gpl_info->flags).c_str(), flags_loc.Fields().c_str(),
+                                 string_VkGraphicsPipelineLibraryFlagsEXT(gpl_info->flags).c_str(), flags_loc.Fields().c_str(),
                                  string_VkPipelineCreateFlags2(pipeline_flags).c_str());
             }
         }
@@ -378,15 +377,16 @@ bool CoreChecks::ValidatePipelineLibraryCreateInfo(const vvl::Pipeline& pipeline
             const bool gpl_needs_rp = (gpl_info->flags & valid_rp_lib) != 0;
             const bool lib_needs_rp = (lib->graphics_lib_type & valid_rp_lib) != 0;
             if (gpl_needs_rp && lib_needs_rp) {
-                skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-renderpass-06625", lib->Handle(),
-                                 create_info_loc.dot(Field::renderPass),
-                                 "is VK_NULL_HANDLE and includes "
-                                 "VkGraphicsPipelineLibraryCreateInfoEXT::flags (%s), but pLibraries[%" PRIu32
-                                 "] includes VkGraphicsPipelineLibraryCreateInfoEXT::flags (%s) and "
-                                 "was created with render pass not VK_NULL_HANDLE (%s).",
-                                 string_VkGraphicsPipelineLibraryFlagsEXT(gpl_info->flags).c_str(), i,
-                                 string_VkGraphicsPipelineLibraryFlagsEXT(lib->graphics_lib_type).c_str(),
-                                 FormatHandle(lib->GraphicsCreateInfo().renderPass).c_str());
+                const LogObjectList objlist(lib->Handle(), lib->GraphicsCreateInfo().renderPass);
+                skip |=
+                    LogError("VUID-VkGraphicsPipelineCreateInfo-renderpass-06625", objlist, create_info_loc.dot(Field::renderPass),
+                             "is VK_NULL_HANDLE and includes "
+                             "VkGraphicsPipelineLibraryCreateInfoEXT::flags (%s), but pLibraries[%" PRIu32
+                             "] includes VkGraphicsPipelineLibraryCreateInfoEXT::flags (%s) and "
+                             "was created with render pass not VK_NULL_HANDLE (%s).",
+                             string_VkGraphicsPipelineLibraryFlagsEXT(gpl_info->flags).c_str(), i,
+                             string_VkGraphicsPipelineLibraryFlagsEXT(lib->graphics_lib_type).c_str(),
+                             FormatHandle(lib->GraphicsCreateInfo().renderPass).c_str());
             }
         }
 
@@ -402,8 +402,9 @@ bool CoreChecks::ValidatePipelineLibraryCreateInfo(const vvl::Pipeline& pipeline
                 const VkRenderPass lib_rp =
                     (lib_rp_state && !lib_rp_state->UsesDynamicRendering()) ? lib_rp_state->VkHandle() : VK_NULL_HANDLE;
                 if (lib_rp == VK_NULL_HANDLE) {
+                    const LogObjectList objlist(incoming_rp, lib->Handle());
                     skip |= LogError(
-                        "VUID-VkGraphicsPipelineCreateInfo-renderpass-06624", lib->Handle(), create_info_loc.dot(Field::renderPass),
+                        "VUID-VkGraphicsPipelineCreateInfo-renderpass-06624", objlist, create_info_loc.dot(Field::renderPass),
                         "(%s) includes "
                         "VkGraphicsPipelineLibraryCreateInfoEXT::flags (%s), but pLibraries[%" PRIu32
                         "] includes VkGraphicsPipelineLibraryCreateInfoEXT::flags (%s) and "
@@ -446,7 +447,7 @@ bool CoreChecks::ValidatePipelineLibraryCreateInfo(const vvl::Pipeline& pipeline
                                                       : VK_NULL_HANDLE;
 
                 if ((lib_rp == VK_NULL_HANDLE) != (other_lib_rp == VK_NULL_HANDLE)) {
-                    LogObjectList objlist(lib->Handle(), other_lib->Handle());
+                    LogObjectList objlist(lib->Handle(), other_lib->Handle(), lib_rp, other_lib_rp);
                     skip |=
                         LogError("VUID-VkGraphicsPipelineCreateInfo-pLibraries-06628", objlist,
                                  create_info_loc.pNext(Struct::VkPipelineLibraryCreateInfoKHR, Field::pLibraries, i),
@@ -893,12 +894,12 @@ bool CoreChecks::ValidateGraphicsPipelineLibrary(const vvl::Pipeline& pipeline, 
             }
 
             if (!pipeline.IsDynamic(CB_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE) && pipeline.RasterizationDisabled()) {
-                skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-flags-06683", device,
+                skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-flags-06683", pipeline_layout_state->Handle(),
                                  create_info_loc.pNext(Struct::VkGraphicsPipelineLibraryCreateInfoEXT, Field::flags),
                                  "is %s, but layout was created with pSetLayouts[%" PRIu32 "] == VK_NULL_HANDLE",
                                  string_VkGraphicsPipelineLibraryFlagsEXT(gpl_info->flags).c_str(), i);
             } else if (frag_shader_info.init == GPLInitType::gpl_flags) {
-                skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-flags-06682", device,
+                skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-flags-06682", pipeline_layout_state->Handle(),
                                  create_info_loc.pNext(Struct::VkGraphicsPipelineLibraryCreateInfoEXT, Field::flags),
                                  "is %s, but layout was created with pSetLayouts[%" PRIu32 "] == VK_NULL_HANDLE",
                                  string_VkGraphicsPipelineLibraryFlagsEXT(gpl_info->flags).c_str(), i);
@@ -1077,7 +1078,7 @@ bool CoreChecks::ValidateGraphicsPipelineLibrary(const vvl::Pipeline& pipeline, 
                         msg << "represents a library containing |Pre-Raster State| and " << pre_raster_layout_handle_str
                             << " at pSetLayouts[" << i << "] is null. "
                             << "However, a library with |Fragment Shader State| is specified in "
-                               "VkPipelineLibraryCreateInfoKHR::pLibraries contains "
+                               "VkPipelineLibraryCreateInfoKHR::pLibraries which contains "
                             << fs_layout_handle_str << " with pSetLayouts[" << i << "] " << fs_dsl_handle_str
                             << " (non-null) where binding " << fs_binding.binding << " contains stageFlags with "
                             << string_VkShaderStageFlags(overlap_flags)
@@ -1097,7 +1098,7 @@ bool CoreChecks::ValidateGraphicsPipelineLibrary(const vvl::Pipeline& pipeline, 
                                "State| contains "
                             << pre_raster_layout_handle_str << " with pSetLayouts[" << i << "] set to NULL. "
                             << "However, the |Fragment Shader State| " << fs_layout_handle_str << " at pSetLayouts[" << i << "] "
-                            << fs_dsl_handle_str << " (non-null) where bindings " << fs_binding.binding
+                            << fs_dsl_handle_str << " (non-null) where binding " << fs_binding.binding
                             << " contains stageFlags with " << string_VkShaderStageFlags(overlap_flags)
                             << ", which is not allowed to overlap with |Pre-Raster State|.";
                     }
@@ -1124,7 +1125,7 @@ bool CoreChecks::ValidateGraphicsPipelineLibrary(const vvl::Pipeline& pipeline, 
                         msg << "represents a library containing |Fragment Shader State| and " << fs_layout_handle_str
                             << " at pSetLayouts[" << i << "] is null. "
                             << "However, a library with |Pre-Raster State| is specified in "
-                               "VkPipelineLibraryCreateInfoKHR::pLibraries contains "
+                               "VkPipelineLibraryCreateInfoKHR::pLibraries which contains "
                             << pre_raster_layout_handle_str << " with pSetLayouts[" << i << "] " << pre_raster_dsl_handle_str
                             << " (non-null) where binding " << pre_raster_binding.binding << " contains stageFlags with "
                             << string_VkShaderStageFlags(overlap_flags)
@@ -1145,7 +1146,7 @@ bool CoreChecks::ValidateGraphicsPipelineLibrary(const vvl::Pipeline& pipeline, 
                                "Shader State| contains "
                             << fs_layout_handle_str << " with pSetLayouts[" << i << "] set to NULL. "
                             << "However, the |Pre-Raster State| " << pre_raster_layout_handle_str << " at pSetLayouts[" << i << "] "
-                            << pre_raster_dsl_handle_str << " (non-null) where bindings " << pre_raster_binding.binding
+                            << pre_raster_dsl_handle_str << " (non-null) where binding " << pre_raster_binding.binding
                             << " contains stageFlags with " << string_VkShaderStageFlags(overlap_flags)
                             << ", which is not allowed to overlap with |Fragment Shader State|.";
                     }
@@ -1352,7 +1353,8 @@ bool CoreChecks::ValidateGraphicsPipelineBlendEnable(const vvl::Pipeline& pipeli
             const VkColorComponentFlags rgba =
                 VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
             if ((color_write_mask & rgba) != rgba && (color_write_mask & rgba) != 0) {
-                skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-None-09043", device, create_info_loc.dot(Field::renderPass),
+                skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-None-09043", rp_state.Handle(),
+                                 create_info_loc.dot(Field::renderPass),
                                  "was created with pAttachments[%" PRIu32
                                  "].format of VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, but pColorBlendState->pAttachments[%" PRIu32
                                  "].colorWriteMask is %s.\nThe 999E5 format is special as it overlaps the traditional 8-bit "
@@ -1920,7 +1922,7 @@ bool CoreChecks::ValidateGraphicsPipelineColorBlendState(const vvl::Pipeline& pi
     if (null_rp && rendering_struct && attachment_sample_count_info &&
         (attachment_sample_count_info->colorAttachmentCount != rendering_struct->colorAttachmentCount)) {
         skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-renderPass-06063", device,
-                         create_info_loc.pNext(Struct::VkAttachmentSampleCountInfoAMD, Field::attachmentCount),
+                         create_info_loc.pNext(Struct::VkAttachmentSampleCountInfoAMD, Field::colorAttachmentCount),
                          "(%" PRIu32 ") is different than %s (%" PRIu32 ").", attachment_sample_count_info->colorAttachmentCount,
                          create_info_loc.pNext(Struct::VkPipelineRenderingCreateInfo, Field::colorAttachmentCount).Fields().c_str(),
                          rendering_struct->colorAttachmentCount);
@@ -1929,7 +1931,8 @@ bool CoreChecks::ValidateGraphicsPipelineColorBlendState(const vvl::Pipeline& pi
     if (!null_rp && subpass_desc && rp_state->UsesColorAttachment(pipeline.Subpass()) &&
         color_blend_state->attachmentCount != subpass_desc->colorAttachmentCount) {
         if (!pipeline.IsColorBlendStateAttachmentCountIgnore(enabled_features.advancedBlendCoherentOperations)) {
-            skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-renderPass-07609", device, color_loc.dot(Field::attachmentCount),
+            skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-renderPass-07609", rp_state->Handle(),
+                             color_loc.dot(Field::attachmentCount),
                              "(%" PRIu32 ") is different than %s pSubpasses[%" PRIu32 "].colorAttachmentCount (%" PRIu32
                              ").\nattachmentCount can be ignored with all the following dynamic states set:\n%s",
                              color_blend_state->attachmentCount, FormatHandle(rp_state->Handle()).c_str(), pipeline.Subpass(),
@@ -2385,8 +2388,8 @@ bool CoreChecks::ValidateGraphicsPipelineMultisampleState(const vvl::Pipeline& p
                         skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-coverageReductionMode-02722", device, create_info_loc,
                                          "specifies a combination of coverage "
                                          "reduction mode (%s), pMultisampleState->rasterizationSamples (%" PRIu32
-                                         "), sample counts for "
-                                         "the subpass color and depth/stencil attachments is not a valid combination returned by "
+                                         "), and the sample counts of the subpass color and depth/stencil attachments that is not "
+                                         "a valid combination returned by "
                                          "vkGetPhysicalDeviceSupportedFramebufferMixedSamplesCombinationsNV.",
                                          string_VkCoverageReductionModeNV(coverage_reduction_mode), raster_samples);
                     }
@@ -2474,7 +2477,7 @@ bool CoreChecks::ValidateGraphicsPipelineMultisampleState(const vvl::Pipeline& p
             const VkSampleLocationsInfoEXT sample_location_info = sample_location_state->sampleLocationsInfo;
             const Location sample_info_loc =
                 ms_loc.pNext(Struct::VkPipelineSampleLocationsStateCreateInfoEXT, Field::sampleLocationsInfo);
-            skip |= ValidateSampleLocationsInfo(sample_location_info, sample_info_loc.dot(Field::sampleLocationsInfo));
+            skip |= ValidateSampleLocationsInfo(sample_location_info, sample_info_loc);
             const VkExtent2D grid_size = sample_location_info.sampleLocationGridSize;
 
             VkMultisamplePropertiesEXT multisample_prop = vku::InitStructHelper();
@@ -2488,7 +2491,7 @@ bool CoreChecks::ValidateGraphicsPipelineMultisampleState(const vvl::Pipeline& p
                     LogError("VUID-VkGraphicsPipelineCreateInfo-pDynamicStates-07610", device,
                              sample_info_loc.dot(Field::sampleLocationGridSize).dot(Field::width),
                              "(%" PRIu32
-                             ") is not evenly divided by VkMultisamplePropertiesEXT::sampleLocationGridSize.width (%" PRIu32 ").",
+                             ") does not evenly divide VkMultisamplePropertiesEXT::maxSampleLocationGridSize.width (%" PRIu32 ").",
                              grid_size.width, max_grid_size.width);
             }
             if (!IsIntegerMultipleOf(max_grid_size.height, grid_size.height)) {
@@ -2496,7 +2499,7 @@ bool CoreChecks::ValidateGraphicsPipelineMultisampleState(const vvl::Pipeline& p
                     LogError("VUID-VkGraphicsPipelineCreateInfo-pDynamicStates-07611", device,
                              sample_info_loc.dot(Field::sampleLocationGridSize).dot(Field::height),
                              "(%" PRIu32
-                             ") is not evenly divided by VkMultisamplePropertiesEXT::sampleLocationGridSize.height (%" PRIu32 ").",
+                             ") does not evenly divide VkMultisamplePropertiesEXT::maxSampleLocationGridSize.height (%" PRIu32 ").",
                              grid_size.height, max_grid_size.height);
             }
             if (sample_location_info.sampleLocationsPerPixel != multisample_state->rasterizationSamples) {
@@ -2699,8 +2702,8 @@ bool CoreChecks::ValidateGraphicsPipelineRasterizationOrderAttachmentAccess(cons
                     (subpass_desc->flags & VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_DEPTH_ACCESS_BIT_EXT) == 0) {
                     skip |=
                         LogError("VUID-VkGraphicsPipelineCreateInfo-renderPass-09528", rp_state->Handle(), ds_loc.dot(Field::flags),
-                                 "is (%s) but VkRenderPassCreateInfo::VkSubpassDescription::flags == %s",
-                                 string_VkPipelineDepthStencilStateCreateFlags(ds_state->flags).c_str(),
+                                 "is (%s) but VkRenderPassCreateInfo::pSubpasses[%" PRIu32 "].flags == %s",
+                                 string_VkPipelineDepthStencilStateCreateFlags(ds_state->flags).c_str(), pipeline.Subpass(),
                                  string_VkSubpassDescriptionFlags(subpass_desc->flags).c_str());
                 }
             }
@@ -2716,8 +2719,8 @@ bool CoreChecks::ValidateGraphicsPipelineRasterizationOrderAttachmentAccess(cons
                     (subpass_desc->flags & VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_STENCIL_ACCESS_BIT_EXT) == 0) {
                     skip |=
                         LogError("VUID-VkGraphicsPipelineCreateInfo-renderPass-09529", rp_state->Handle(), ds_loc.dot(Field::flags),
-                                 "is (%s) but VkRenderPassCreateInfo::VkSubpassDescription::flags == %s",
-                                 string_VkPipelineDepthStencilStateCreateFlags(ds_state->flags).c_str(),
+                                 "is (%s) but VkRenderPassCreateInfo::pSubpasses[%" PRIu32 "].flags == %s",
+                                 string_VkPipelineDepthStencilStateCreateFlags(ds_state->flags).c_str(), pipeline.Subpass(),
                                  string_VkSubpassDescriptionFlags(subpass_desc->flags).c_str());
                 }
             }
@@ -2744,10 +2747,11 @@ bool CoreChecks::ValidateGraphicsPipelineRasterizationOrderAttachmentAccess(cons
 
             if (!null_rp && subpass_desc &&
                 (subpass_desc->flags & VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_BIT_EXT) == 0) {
-                skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-renderPass-09527", rp_state->Handle(),
-                                 color_loc.dot(Field::flags), "(%s) but VkRenderPassCreateInfo::VkSubpassDescription::flags == %s",
-                                 string_VkPipelineColorBlendStateCreateFlags(color_blend_state->flags).c_str(),
-                                 string_VkSubpassDescriptionFlags(subpass_desc->flags).c_str());
+                skip |=
+                    LogError("VUID-VkGraphicsPipelineCreateInfo-renderPass-09527", rp_state->Handle(), color_loc.dot(Field::flags),
+                             "(%s) but VkRenderPassCreateInfo::pSubpasses[%" PRIu32 "].flags == %s",
+                             string_VkPipelineColorBlendStateCreateFlags(color_blend_state->flags).c_str(), pipeline.Subpass(),
+                             string_VkSubpassDescriptionFlags(subpass_desc->flags).c_str());
             }
         }
     }
@@ -3202,7 +3206,7 @@ bool CoreChecks::ValidateGraphicsPipelineFragmentShadingRateState(
          fragment_shading_rate_state.combinerOps[0] != VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR)) {
         skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-fragmentShadingRateNonTrivialCombinerOps-04506", device,
                          create_info_loc.pNext(Struct::VkPipelineFragmentShadingRateStateCreateInfoKHR, Field::combinerOps, 0),
-                         "is %s, but the fragmentShadingRateNonTrivialCombinerOps feature is not enabled.",
+                         "is %s, but the fragmentShadingRateNonTrivialCombinerOps limit is not supported.",
                          string_VkFragmentShadingRateCombinerOpKHR(fragment_shading_rate_state.combinerOps[0]));
     }
 
@@ -3211,7 +3215,7 @@ bool CoreChecks::ValidateGraphicsPipelineFragmentShadingRateState(
          fragment_shading_rate_state.combinerOps[1] != VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR)) {
         skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-fragmentShadingRateNonTrivialCombinerOps-04506", device,
                          create_info_loc.pNext(Struct::VkPipelineFragmentShadingRateStateCreateInfoKHR, Field::combinerOps, 1),
-                         "is %s, but the fragmentShadingRateNonTrivialCombinerOps feature is not enabled.",
+                         "is %s, but the fragmentShadingRateNonTrivialCombinerOps limit is not supported.",
                          string_VkFragmentShadingRateCombinerOpKHR(fragment_shading_rate_state.combinerOps[1]));
     }
 
@@ -3320,8 +3324,8 @@ bool CoreChecks::ValidateGraphicsPipelineDynamicRendering(const vvl::Pipeline& p
         if (pipeline.fragment_shader_state && pipeline.fragment_output_state &&
             ((rendering_struct->depthAttachmentFormat != VK_FORMAT_UNDEFINED) ||
              (rendering_struct->stencilAttachmentFormat != VK_FORMAT_UNDEFINED)) &&
-            !pipeline.DepthStencilState() && !pipeline.IsDepthStencilStateDynamic() &&
-            !IsExtEnabled(extensions.vk_ext_extended_dynamic_state3)) {
+            !pipeline.DepthStencilState() &&
+            (!pipeline.IsDepthStencilStateDynamic() || !IsExtEnabled(extensions.vk_ext_extended_dynamic_state3))) {
             skip |= LogError(
                 "VUID-VkGraphicsPipelineCreateInfo-renderPass-09033", device, create_info_loc.dot(Field::pDepthStencilState),
                 "is NULL, but %s is %s and stencilAttachmentFormat is %s.\nIf the following are all set, it can be NULL\n - "
@@ -3892,9 +3896,8 @@ bool CoreChecks::ValidateDrawPipelineDynamicRenderingAttachmentFlags(const LastB
                 !flags_info || !(flags_info->flags & VK_RENDERING_ATTACHMENT_INPUT_ATTACHMENT_FEEDBACK_BIT_KHR)) {
                 const LogObjectList objlist(last_bound_state.cb_state.Handle());
                 skip |= LogError(CreateActionVuid(loc.function, vvl::ActionVUID::DYNAMIC_RENDERING_LOCAL_READ_11797), objlist, loc,
-                                 "%s is being used as a feedback loop, but it has no VkRenderingAttachmentFlagsInfoKHR or the "
-                                 "VK_RENDERING_ATTACHMENT_INPUT_ATTACHMENT_FEEDBACK_BIT_KHR flag is not set.",
-                                 loc.Fields().c_str());
+                                 "is being used as a feedback loop, but it has no VkRenderingAttachmentFlagsInfoKHR or the "
+                                 "VK_RENDERING_ATTACHMENT_INPUT_ATTACHMENT_FEEDBACK_BIT_KHR flag is not set.");
             }
         }
     };
@@ -3946,7 +3949,7 @@ bool CoreChecks::ValidateDrawPipelineDynamicRenderpassUnusedAttachments(const La
                         (view_state->create_info.format != pipeline_rendering_ci.pColorAttachmentFormats[i])) {
                         // This VU is hard to word, some extra context for future help
                         // https://gitlab.khronos.org/vulkan/vulkan/-/issues/4379
-                        const LogObjectList objlist(cb_state.Handle(), pipeline.Handle());
+                        const LogObjectList objlist(cb_state.Handle(), pipeline.Handle(), view_state->Handle());
                         skip |=
                             LogError(CreateActionVuid(loc.function, vvl::ActionVUID::DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_08911),
                                      objlist, loc,
@@ -3978,7 +3981,7 @@ bool CoreChecks::ValidateDrawPipelineDynamicRenderpassUnusedAttachments(const La
             } else if (auto view_state = Get<vvl::ImageView>(rendering_info.pColorAttachments[i].imageView)) {
                 if ((pipeline_rendering_ci.colorAttachmentCount > i) &&
                     view_state->create_info.format != pipeline_rendering_ci.pColorAttachmentFormats[i]) {
-                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle());
+                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle(), view_state->Handle());
                     skip |= LogError(
                         CreateActionVuid(loc.function, vvl::ActionVUID::DYNAMIC_RENDERING_COLOR_FORMATS_08910), objlist, loc,
                         "VkRenderingInfo::pColorAttachments[%" PRIu32
@@ -4001,7 +4004,7 @@ bool CoreChecks::ValidateDrawPipelineDynamicRenderpassUnusedAttachments(const La
                 if (view_state && (view_state->create_info.format != VK_FORMAT_UNDEFINED) &&
                     (pipeline_rendering_ci.depthAttachmentFormat != VK_FORMAT_UNDEFINED) &&
                     (view_state->create_info.format != pipeline_rendering_ci.depthAttachmentFormat)) {
-                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle());
+                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle(), view_state->Handle());
                     skip |= LogError(CreateActionVuid(loc.function, vvl::ActionVUID::DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_08915),
                                      objlist, loc,
                                      "VkRenderingInfo::pDepthAttachment->imageView format (%s) must match the corresponding format "
@@ -4018,7 +4021,7 @@ bool CoreChecks::ValidateDrawPipelineDynamicRenderpassUnusedAttachments(const La
                     skip |=
                         LogError(CreateActionVuid(loc.function, vvl::ActionVUID::DYNAMIC_RENDERING_UNDEFINED_DEPTH_FORMAT_08913),
                                  objlist, loc,
-                                 "VkRenderingInfo::pDepthAttachment.imageView is VK_NULL_HANDLE, but the corresponding format in "
+                                 "VkRenderingInfo::pDepthAttachment->imageView is VK_NULL_HANDLE, but the corresponding format in "
                                  "VkPipelineRenderingCreateInfo::depthAttachmentFormat is %s.\nHint: This can be allowed if the "
                                  "dynamicRenderingUnusedAttachments feature is enabled.",
                                  string_VkFormat(pipeline_rendering_ci.depthAttachmentFormat));
@@ -4026,7 +4029,7 @@ bool CoreChecks::ValidateDrawPipelineDynamicRenderpassUnusedAttachments(const La
             } else {
                 auto view_state = Get<vvl::ImageView>(rendering_info.pDepthAttachment->imageView);
                 if (view_state && view_state->create_info.format != pipeline_rendering_ci.depthAttachmentFormat) {
-                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle());
+                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle(), view_state->Handle());
                     skip |= LogError(
                         CreateActionVuid(loc.function, vvl::ActionVUID::DYNAMIC_RENDERING_DEPTH_FORMAT_08914), objlist, loc,
                         "VkRenderingInfo::pDepthAttachment->imageView format (%s) must match the corresponding format "
@@ -4062,7 +4065,7 @@ bool CoreChecks::ValidateDrawPipelineDynamicRenderpassUnusedAttachments(const La
                 if (view_state && (view_state->create_info.format != VK_FORMAT_UNDEFINED) &&
                     (pipeline_rendering_ci.stencilAttachmentFormat != VK_FORMAT_UNDEFINED) &&
                     (view_state->create_info.format != pipeline_rendering_ci.stencilAttachmentFormat)) {
-                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle());
+                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle(), view_state->Handle());
                     skip |= LogError(CreateActionVuid(loc.function, vvl::ActionVUID::DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_08918),
                                      objlist, loc,
                                      "VkRenderingInfo::pStencilAttachment->imageView format (%s) must match the corresponding "
@@ -4079,7 +4082,7 @@ bool CoreChecks::ValidateDrawPipelineDynamicRenderpassUnusedAttachments(const La
                     skip |=
                         LogError(CreateActionVuid(loc.function, vvl::ActionVUID::DYNAMIC_RENDERING_UNDEFINED_STENCIL_FORMAT_08916),
                                  objlist, loc,
-                                 "VkRenderingInfo::pStencilAttachment.imageView is VK_NULL_HANDLE, but the "
+                                 "VkRenderingInfo::pStencilAttachment->imageView is VK_NULL_HANDLE, but the "
                                  "corresponding format in "
                                  "VkPipelineRenderingCreateInfo::stencilAttachmentFormat is %s.\nHint: This can be allowed if the "
                                  "dynamicRenderingUnusedAttachments feature is enabled.",
@@ -4088,7 +4091,7 @@ bool CoreChecks::ValidateDrawPipelineDynamicRenderpassUnusedAttachments(const La
             } else {
                 auto view_state = Get<vvl::ImageView>(rendering_info.pStencilAttachment->imageView);
                 if (view_state && view_state->create_info.format != pipeline_rendering_ci.stencilAttachmentFormat) {
-                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle());
+                    const LogObjectList objlist(cb_state.Handle(), pipeline.Handle(), view_state->Handle());
                     skip |= LogError(
                         CreateActionVuid(loc.function, vvl::ActionVUID::DYNAMIC_RENDERING_STENCIL_FORMAT_08917), objlist, loc,
                         "VkRenderingInfo::pStencilAttachment->imageView format (%s) must match the corresponding "
@@ -4241,11 +4244,11 @@ bool CoreChecks::ValidatePipelineVertexDivisors(const vvl::Pipeline& pipeline, c
     const auto& binding_desc_count = pipeline.GraphicsCreateInfo().pVertexInputState->vertexBindingDescriptionCount;
     for (uint32_t j = 0; j < divisor_state_info->vertexBindingDivisorCount; j++) {
         const Location divisor_loc =
-            vertex_input_loc.pNext(Struct::VkVertexInputBindingDivisorDescription, Field::pVertexBindingDivisors, j);
+            vertex_input_loc.pNext(Struct::VkPipelineVertexInputDivisorStateCreateInfo, Field::pVertexBindingDivisors, j);
         const auto* vibdd = &(divisor_state_info->pVertexBindingDivisors[j]);
         if (vibdd->binding >= phys_dev_props.limits.maxVertexInputBindings) {
             skip |= LogError("VUID-VkVertexInputBindingDivisorDescription-binding-01869", device, divisor_loc.dot(Field::binding),
-                             "(%" PRIu32 ") is greater than maxVertexInputBindings (%" PRIu32 ").", vibdd->binding,
+                             "(%" PRIu32 ") is greater than or equal to maxVertexInputBindings (%" PRIu32 ").", vibdd->binding,
                              phys_dev_props.limits.maxVertexInputBindings);
         }
         if (vibdd->divisor > phys_dev_props_core14.maxVertexAttribDivisor) {
@@ -4296,7 +4299,7 @@ bool CoreChecks::ValidateGraphicsPipelineDerivatives(PipelineStates& pipeline_st
         const int32_t base_index = pipeline_ci.basePipelineIndex;
         if (base_index != -1 && base_index < static_cast<int32_t>(pipeline_states.size())) {
             if (static_cast<uint32_t>(base_index) >= pipe_index) {
-                skip |= LogError("VUID-vkCreateGraphicsPipelines-flags-00720", base_handle, loc,
+                skip |= LogError("VUID-vkCreateGraphicsPipelines-flags-00720", device, loc,
                                  "base pipeline (index %" PRId32
                                  ") must occur earlier in array than derivative pipeline (index %" PRIu32 ").",
                                  base_index, pipe_index);
@@ -4319,23 +4322,25 @@ bool CoreChecks::ValidateMultiViewShaders(const vvl::Pipeline& pipeline, const L
                                           bool dynamic_rendering) const {
     bool skip = false;
     const VkShaderStageFlags stages = pipeline.create_info_shaders;
+    // multiview_loc is the viewMask itself for dynamic rendering, otherwise it is the renderPass whose subpass has the viewMask
+    const char* view_mask_text = dynamic_rendering ? "is" : "was created with a subpass viewMask of";
     if (!enabled_features.multiviewTessellationShader &&
         (stages & (VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT))) {
         const char* vuid = dynamic_rendering ? "VUID-VkGraphicsPipelineCreateInfo-renderPass-06057"
                                              : "VUID-VkGraphicsPipelineCreateInfo-renderPass-06047";
         skip |= LogError(vuid, device, multiview_loc,
-                         "is 0x%" PRIx32
+                         "%s 0x%" PRIx32
                          " and pStages contains tessellation shaders, but the multiviewTessellationShader feature was not enabled.",
-                         view_mask);
+                         view_mask_text, view_mask);
     }
 
     if (!enabled_features.multiviewGeometryShader && (stages & VK_SHADER_STAGE_GEOMETRY_BIT)) {
         const char* vuid = dynamic_rendering ? "VUID-VkGraphicsPipelineCreateInfo-renderPass-06058"
                                              : "VUID-VkGraphicsPipelineCreateInfo-renderPass-06048";
         skip |= LogError(vuid, device, multiview_loc,
-                         "is 0x%" PRIx32
+                         "%s 0x%" PRIx32
                          " and pStages contains geometry shader, but the multiviewGeometryShader feature was not enabled.",
-                         view_mask);
+                         view_mask_text, view_mask);
     }
 
     if (stages & VK_SHADER_STAGE_MESH_BIT_EXT) {
@@ -4344,8 +4349,8 @@ bool CoreChecks::ValidateMultiViewShaders(const vvl::Pipeline& pipeline, const L
                                                  : "VUID-VkGraphicsPipelineCreateInfo-renderPass-07064";
             skip |=
                 LogError(vuid, device, multiview_loc,
-                         "is 0x%" PRIx32 " and pStages contains mesh shader, but the multiviewMeshShader feature was not enabled.",
-                         view_mask);
+                         "%s 0x%" PRIx32 " and pStages contains mesh shader, but the multiviewMeshShader feature was not enabled.",
+                         view_mask_text, view_mask);
         }
 
         uint32_t highest_view_bit = static_cast<uint32_t>(MostSignificantBit(view_mask));
@@ -4353,9 +4358,10 @@ bool CoreChecks::ValidateMultiViewShaders(const vvl::Pipeline& pipeline, const L
             const char* vuid = dynamic_rendering ? "VUID-VkGraphicsPipelineCreateInfo-renderPass-12326"
                                                  : "VUID-VkGraphicsPipelineCreateInfo-renderPass-12325";
             skip |= LogError(vuid, device, multiview_loc,
-                             "is 0x%" PRIx32 ", its highest bit (%" PRIu32
+                             "%s 0x%" PRIx32 ", its highest bit (%" PRIu32
                              ") is not less than VkPhysicalDeviceMeshShaderPropertiesEXT::maxMeshMultiviewViewCount (%" PRIu32 ").",
-                             view_mask, highest_view_bit, phys_dev_ext_props.mesh_shader_props_ext.maxMeshMultiviewViewCount);
+                             view_mask_text, view_mask, highest_view_bit,
+                             phys_dev_ext_props.mesh_shader_props_ext.maxMeshMultiviewViewCount);
         }
     }
 
@@ -4368,10 +4374,10 @@ bool CoreChecks::ValidateMultiViewShaders(const vvl::Pipeline& pipeline, const L
             // Special case for GLSL and Mesh Shading discussed in https://gitlab.khronos.org/vulkan/vulkan/-/issues/4194
             const char* vuid = dynamic_rendering ? "VUID-VkGraphicsPipelineCreateInfo-renderPass-06059"
                                                  : "VUID-VkGraphicsPipelineCreateInfo-renderPass-06050";
-            skip |= LogError(vuid, device, multiview_loc, "is 0x%" PRIx32 " but %s stage contains a Layer decorated OpVariable.%s",
-                             view_mask, string_VkShaderStageFlagBits(stage.GetStage()),
+            skip |= LogError(vuid, device, multiview_loc, "%s 0x%" PRIx32 " but %s stage contains a Layer decorated OpVariable.%s",
+                             view_mask_text, view_mask, string_VkShaderStageFlagBits(stage.GetStage()),
                              stage.GetStage() == VK_SHADER_STAGE_MESH_BIT_EXT
-                                 ? "(If hitting this with Mesh Shading using GLSL you can explicitly leave out Layer, see "
+                                 ? " (If hitting this with Mesh Shading using GLSL you can explicitly leave out Layer, see "
                                    "https://godbolt.org/z/av9zsxT8G as an example)"
                                  : "");
         }
@@ -4396,14 +4402,14 @@ bool CoreChecks::ValidateMultiviewPerViewViewports(const vvl::Pipeline& pipeline
         }
         const uint32_t msb = (uint32_t)MostSignificantBit(view_mask);
         if (!pipeline.IsDynamic(CB_DYNAMIC_STATE_VIEWPORT_WITH_COUNT) && msb >= viewport_state->viewportCount) {
-            skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-multiviewPerViewViewports-12249", rp_state.Handle(),
+            skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-multiviewPerViewViewports-12249", device,
                              create_info_loc.pNext(Struct::VkPipelineRenderingCreateInfo, Field::viewMask),
                              "(0x%" PRIx32 ") most significant bit index (%" PRIu32
                              ") is not less than pViewportState->viewportCount (%" PRIu32 ")",
                              view_mask, msb, viewport_state->viewportCount);
         }
         if (!pipeline.IsDynamic(CB_DYNAMIC_STATE_SCISSOR_WITH_COUNT) && msb >= viewport_state->scissorCount) {
-            skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-multiviewPerViewViewports-12250", rp_state.Handle(),
+            skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-multiviewPerViewViewports-12250", device,
                              create_info_loc.pNext(Struct::VkPipelineRenderingCreateInfo, Field::viewMask),
                              "(0x%" PRIx32 ") most significant bit index (%" PRIu32
                              ") is not less than pViewportState->scissorCount (%" PRIu32 ")",
@@ -4420,16 +4426,16 @@ bool CoreChecks::ValidateMultiviewPerViewViewports(const vvl::Pipeline& pipeline
             if (!pipeline.IsDynamic(CB_DYNAMIC_STATE_VIEWPORT_WITH_COUNT) && msb >= viewport_state->viewportCount) {
                 skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-pDynamicStates-07730", rp_state.Handle(),
                                  create_info_loc.dot(Field::renderPass),
-                                 "was created with VkRenderPassMultiviewCreateInfo::pViewMask[%" PRIu32 "] of 0x%" PRIx32
-                                 " which most significant bit index (%" PRIu32
+                                 "was created with VkRenderPassMultiviewCreateInfo::pViewMasks[%" PRIu32 "] of 0x%" PRIx32
+                                 " whose most significant bit index (%" PRIu32
                                  ") is not less than pViewportState->viewportCount (%" PRIu32 ")",
                                  i, view_mask, msb, viewport_state->viewportCount);
             }
             if (!pipeline.IsDynamic(CB_DYNAMIC_STATE_SCISSOR_WITH_COUNT) && msb >= viewport_state->scissorCount) {
                 skip |= LogError("VUID-VkGraphicsPipelineCreateInfo-pDynamicStates-07731", rp_state.Handle(),
                                  create_info_loc.dot(Field::renderPass),
-                                 "was created with VkRenderPassMultiviewCreateInfo::pViewMask[%" PRIu32 "] of 0x%" PRIx32
-                                 " which most significant bit index (%" PRIu32
+                                 "was created with VkRenderPassMultiviewCreateInfo::pViewMasks[%" PRIu32 "] of 0x%" PRIx32
+                                 " whose most significant bit index (%" PRIu32
                                  ") is not less than pViewportState->scissorCount (%" PRIu32 ")",
                                  i, view_mask, msb, viewport_state->scissorCount);
             }
@@ -4474,10 +4480,10 @@ bool CoreChecks::ValidateDrawPipelineFramebuffer(const vvl::CommandBuffer& cb_st
                 // already
                 break;
             }
-            LogObjectList objlist(cb_state.Handle(), pipeline.Handle());
+            LogObjectList objlist(cb_state.Handle(), pipeline.Handle(), cb_state.active_framebuffer->Handle());
             skip |= LogUndefinedValue("Undefined-Value-Layer-Written", objlist, loc,
                                       "Shader stage %s writes to Layer (gl_Layer) but the framebuffer was created with "
-                                      "VkFramebufferCreateInfo::layer of 1, this write will have an undefined value set to it.",
+                                      "VkFramebufferCreateInfo::layers of 1, this write will have an undefined value set to it.",
                                       string_VkShaderStageFlags(stage).c_str());
         }
     }
@@ -4612,7 +4618,7 @@ bool CoreChecks::ValidatePipelineDiscardRectangleStateCreateInfo(
         discard_rectangle_state.discardRectangleCount > phys_dev_ext_props.discard_rectangle_props.maxDiscardRectangles) {
         skip |= LogError("VUID-VkPipelineDiscardRectangleStateCreateInfoEXT-discardRectangleCount-00582", device,
                          create_info_loc.pNext(Struct::VkPipelineDiscardRectangleStateCreateInfoEXT, Field::discardRectangleCount),
-                         "(%" PRIu32 ") is not less than maxDiscardRectangles (%" PRIu32 ").",
+                         "(%" PRIu32 ") is greater than maxDiscardRectangles (%" PRIu32 ").",
                          discard_rectangle_state.discardRectangleCount,
                          phys_dev_ext_props.discard_rectangle_props.maxDiscardRectangles);
     }

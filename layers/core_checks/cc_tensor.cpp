@@ -167,7 +167,7 @@ bool CoreChecks::ValidateRollingTensorInfo(const VkTensorDescriptionARM& descrip
             skip |= LogError(
                 "VUID-VkTensorRollingBackingCreateInfoARM-wraps-09838", device,
                 create_info_loc.pNext(Struct::VkTensorRollingBackingCreateInfoARM, Field::wraps, description.dimensionCount - 2),
-                "(%" PRIu32 ") with dimensionCount %" PRIu32 " is both not equal to pDimensions[dimensionCount - 2] (%" PRIi64
+                "(%" PRIu32 ") with dimensionCount %" PRIu32 " is neither equal to pDimensions[dimensionCount - 2] (%" PRIi64
                 ") nor a multiple of brickOuterSize (%" PRIu32 ")",
                 wraps[description.dimensionCount - 2], description.dimensionCount,
                 description.pDimensions[description.dimensionCount - 2], brick_outer_size);
@@ -181,7 +181,7 @@ bool CoreChecks::ValidateRollingTensorInfo(const VkTensorDescriptionARM& descrip
                                  create_info_loc.pNext(Struct::VkTensorRollingBackingCreateInfoARM, Field::wraps,
                                                        description.dimensionCount - 1),
                                  "(%" PRIu32 ") with dimensionCount %" PRIu32
-                                 " is both not equal to pDimensions[dimensionCount - 1] (%" PRIi64 ") nor a multiple of %" PRIu32
+                                 " is neither equal to pDimensions[dimensionCount - 1] (%" PRIi64 ") nor a multiple of %" PRIu32
                                  ".\nThe factor %" PRIu32
                                  " is computed as (64 / brickOuterSize / elementSize) which resolves to (64 / %" PRIu32
                                  " / %" PRIu32 "), for format (%s)",
@@ -232,8 +232,9 @@ bool CoreChecks::ValidateTensorCreateInfo(const VkTensorCreateInfoARM& create_in
     // Check usage vs. features
     const auto required_bits = VK_TENSOR_USAGE_SHADER_BIT_ARM | VK_TENSOR_USAGE_DATA_GRAPH_BIT_ARM;
     if ((description.usage & required_bits) == 0) {
-        skip |= ValidateTensorFormatUsage(description.format, description.usage, description.tiling,
-                                          "VUID-VkTensorCreateInfoARM-pDescription-09728", create_info_loc);
+        skip |=
+            ValidateTensorFormatUsage(description.format, description.usage, description.tiling,
+                                      "VUID-VkTensorCreateInfoARM-pDescription-09728", create_info_loc.dot(Field::pDescription));
     }
 
     if (const auto rolling_backing_info = vku::FindStructInPNextChain<VkTensorRollingBackingCreateInfoARM>(create_info.pNext)) {
@@ -301,7 +302,7 @@ bool CoreChecks::PreCallValidateCreateTensorViewARM(VkDevice device, const VkTen
 
     skip |= ValidateTensorFormatUsage(view_format, tensor_state.create_info.pDescription->usage,
                                       tensor_state.create_info.pDescription->tiling, "VUID-VkTensorViewCreateInfoARM-usage-09748",
-                                      create_info_loc);
+                                      create_info_loc.dot(Field::tensor));
 
     return skip;
 }
@@ -332,7 +333,7 @@ bool CoreChecks::PreCallValidateCmdCopyTensorARM(VkCommandBuffer commandBuffer, 
     const Location copy_info_loc = error_obj.location.dot(Field::pCopyTensorInfo);
     LogObjectList src_objlist(commandBuffer, src_tensor_state.Handle());
     LogObjectList dst_objlist(commandBuffer, dst_tensor_state.Handle());
-    LogObjectList tensors_objlist(src_tensor_state.Handle(), dst_tensor_state.Handle());
+    LogObjectList tensors_objlist(commandBuffer, src_tensor_state.Handle(), dst_tensor_state.Handle());
 
     skip |= ValidateCmd(cb_state, error_obj.location);
 
@@ -361,7 +362,7 @@ bool CoreChecks::PreCallValidateCmdCopyTensorARM(VkCommandBuffer commandBuffer, 
                     if (region.pExtent && i < region.dimensionCount) {
                         if (static_cast<int64_t>(region.pExtent[i]) != src_tensor_state.description.pDimensions[i]) {
                             skip |= LogError("VUID-VkCopyTensorInfoARM-pRegions-09689", src_objlist,
-                                             copy_info_loc.dot(Field::pRegions).dot(Field::pExtent, i),
+                                             copy_info_loc.dot(Field::pRegions, j).dot(Field::pExtent, i),
                                              "(%" PRIu64 ") is not equal to srcTensor::pDimensions[%" PRIu32 "] (%" PRIi64 ")",
                                              region.pExtent[i], i, src_tensor_state.description.pDimensions[i]);
                         }
@@ -373,7 +374,8 @@ bool CoreChecks::PreCallValidateCmdCopyTensorARM(VkCommandBuffer commandBuffer, 
             for (uint32_t i = 0; i < region.dimensionCount; i++) {
                 if (region.pSrcOffset[i] != 0) {
                     skip |= LogError("VUID-VkCopyTensorInfoARM-pRegions-09687", src_objlist,
-                                     copy_info_loc.dot(Field::pSrcOffset, i), "(%" PRIu64 ") is not zero", region.pSrcOffset[i]);
+                                     copy_info_loc.dot(Field::pRegions, j).dot(Field::pSrcOffset, i), "(%" PRIu64 ") is not zero",
+                                     region.pSrcOffset[i]);
                     break;
                 }
             }
@@ -382,7 +384,8 @@ bool CoreChecks::PreCallValidateCmdCopyTensorARM(VkCommandBuffer commandBuffer, 
             for (uint32_t i = 0; i < region.dimensionCount; i++) {
                 if (region.pDstOffset[i] != 0) {
                     skip |= LogError("VUID-VkCopyTensorInfoARM-pRegions-09688", dst_objlist,
-                                     copy_info_loc.dot(Field::pDstOffset, i), "(%" PRIu64 ") is not zero", region.pDstOffset[i]);
+                                     copy_info_loc.dot(Field::pRegions, j).dot(Field::pDstOffset, i), "(%" PRIu64 ") is not zero",
+                                     region.pDstOffset[i]);
                     break;
                 }
             }
@@ -392,7 +395,7 @@ bool CoreChecks::PreCallValidateCmdCopyTensorARM(VkCommandBuffer commandBuffer, 
                 std::max(src_tensor_state.description.dimensionCount, dst_tensor_state.description.dimensionCount);
             if (region.dimensionCount != maxDimensionCount) {
                 skip |= LogError("VUID-VkCopyTensorInfoARM-pRegions-09954", tensors_objlist,
-                                 copy_info_loc.dot(Field::pRegions, 0).dot(Field::dimensionCount),
+                                 copy_info_loc.dot(Field::pRegions, j).dot(Field::dimensionCount),
                                  "(%" PRIu32 ") is not equal to the max dimensionCount of srcTensor (%" PRIu32
                                  ") and dstTensor (%" PRIu32 ")",
                                  region.dimensionCount, src_tensor_state.description.dimensionCount,
@@ -401,7 +404,7 @@ bool CoreChecks::PreCallValidateCmdCopyTensorARM(VkCommandBuffer commandBuffer, 
         } else {
             if (region.pSrcOffset || region.pDstOffset || region.pExtent) {
                 skip |= LogError("VUID-VkTensorCopyARM-dimensionCount-09955", tensors_objlist,
-                                 copy_info_loc.dot(Field::pRegions, 0).dot(Field::dimensionCount),
+                                 copy_info_loc.dot(Field::pRegions, j).dot(Field::dimensionCount),
                                  "(%" PRIu32
                                  ") is zero, but at least one of pSrcOffset (%p), pDstOffset (%p), pExtent (%p) is not NULL",
                                  region.dimensionCount, region.pSrcOffset, region.pDstOffset, region.pExtent);
@@ -548,10 +551,9 @@ bool CoreChecks::PreCallValidateGetDeviceTensorMemoryRequirementsARM(VkDevice de
                                                                      VkMemoryRequirements2* pMemoryRequirements,
                                                                      const ErrorObject& error_obj) const {
     bool skip = false;
-    const Location loc = error_obj.location.dot(Field::tensors);
     if (!enabled_features.tensors) {
-        skip |=
-            LogError("VUID-vkGetDeviceTensorMemoryRequirementsARM-tensors-09831", device, loc, "tensors feature is not enabled");
+        skip |= LogError("VUID-vkGetDeviceTensorMemoryRequirementsARM-tensors-09831", device, error_obj.location,
+                         "tensors feature is not enabled");
     }
     return skip;
 }

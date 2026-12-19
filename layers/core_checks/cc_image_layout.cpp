@@ -823,11 +823,6 @@ bool CoreChecks::ValidateFramebufferAndRenderPassLayouts(const vvl::CommandBuffe
                 skip |= ValidateRenderPassLayoutAgainstFramebufferImageUsage(attachment_ref.layout, *view_state, framebuffer,
                                                                              render_pass, attachment_ref.attachment, rp_loc,
                                                                              color_attachment_loc.dot(Field::layout));
-                if (subpass.pResolveAttachments) {
-                    skip |= ValidateRenderPassLayoutAgainstFramebufferImageUsage(
-                        attachment_ref.layout, *view_state, framebuffer, render_pass, attachment_ref.attachment, rp_loc,
-                        subpass_loc.dot(Field::pResolveAttachments, k).dot(Field::layout));
-                }
 
                 if (ms_rendered_to_single_sampled && ms_rendered_to_single_sampled->multisampledRenderToSingleSampledEnable) {
                     if (render_pass_info->pAttachments[attachment_ref.attachment].samples == VK_SAMPLE_COUNT_1_BIT) {
@@ -835,6 +830,15 @@ bool CoreChecks::ValidateFramebufferAndRenderPassLayouts(const vvl::CommandBuffe
                             framebuffer, render_pass, *view_state->image_state, ms_rendered_to_single_sampled->rasterizationSamples,
                             subpass_loc.pNext(Struct::VkMultisampledRenderToSingleSampledInfoEXT, Field::rasterizationSamples));
                     }
+                }
+            }
+
+            if (subpass.pResolveAttachments && subpass.pResolveAttachments[k].attachment != VK_ATTACHMENT_UNUSED) {
+                const auto& resolve_ref = subpass.pResolveAttachments[k];
+                if (auto resolve_view_state = Get<vvl::ImageView>(attachments[resolve_ref.attachment])) {
+                    skip |= ValidateRenderPassLayoutAgainstFramebufferImageUsage(
+                        resolve_ref.layout, *resolve_view_state, framebuffer, render_pass, resolve_ref.attachment, rp_loc,
+                        subpass_loc.dot(Field::pResolveAttachments, k).dot(Field::layout));
                 }
             }
         }
@@ -1008,17 +1012,19 @@ bool CoreChecks::ValidateClearImageLayout(const vvl::CommandBuffer& cb_state, co
     if (loc.function == Func::vkCmdClearDepthStencilImage) {
         if ((dest_image_layout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) && (dest_image_layout != VK_IMAGE_LAYOUT_GENERAL)) {
             LogObjectList objlist(cb_state.Handle(), image_state.Handle());
-            skip |= LogError("VUID-vkCmdClearDepthStencilImage-imageLayout-00012", objlist, loc,
-                             "Layout for cleared image is %s but can only be TRANSFER_DST_OPTIMAL or GENERAL.",
-                             string_VkImageLayout(dest_image_layout));
+            skip |=
+                LogError("VUID-vkCmdClearDepthStencilImage-imageLayout-00012", objlist, Location(loc.function, Field::imageLayout),
+                         "is %s but must be VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL or VK_IMAGE_LAYOUT_GENERAL.",
+                         string_VkImageLayout(dest_image_layout));
         }
 
     } else if (loc.function == Func::vkCmdClearColorImage) {
         if ((dest_image_layout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) && (dest_image_layout != VK_IMAGE_LAYOUT_GENERAL) &&
             (dest_image_layout != VK_IMAGE_LAYOUT_SHARED_PRESENT_KHR)) {
             LogObjectList objlist(cb_state.Handle(), image_state.Handle());
-            skip |= LogError("VUID-vkCmdClearColorImage-imageLayout-01394", objlist, loc,
-                             "Layout for cleared image is %s but can only be TRANSFER_DST_OPTIMAL, SHARED_PRESENT_KHR, or GENERAL.",
+            skip |= LogError("VUID-vkCmdClearColorImage-imageLayout-01394", objlist, Location(loc.function, Field::imageLayout),
+                             "is %s but must be VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHARED_PRESENT_KHR, or "
+                             "VK_IMAGE_LAYOUT_GENERAL.",
                              string_VkImageLayout(dest_image_layout));
         }
     }
@@ -1177,7 +1183,7 @@ bool CoreChecks::VerifyDynamicRenderingImageBarrierLayouts(const vvl::CommandBuf
     // Validate layout of the found attachment
     skip |= ForEachMatchingLayoutMapRange(
         *cb_image_layouts, matching_attatchment_view_state->MakeImageLayoutRangeGenerator(),
-        [this, &image_state, &barrier_loc](const LayoutRange& range, const ImageLayoutState& state) {
+        [this, &cb_state, &image_state, &barrier_loc](const LayoutRange& range, const ImageLayoutState& state) {
             // Use current layout if it is specified (we tracked actual image layout transition).
             // Otherwise use expected layout (specified by various APIs): during execution the
             // correct programs must ensure the image layout is in the expected layout at this point.
@@ -1186,8 +1192,8 @@ bool CoreChecks::VerifyDynamicRenderingImageBarrierLayouts(const vvl::CommandBuf
             bool local_skip = false;
             if (layout != VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ && layout != VK_IMAGE_LAYOUT_GENERAL) {
                 const auto& vuid = GetDynamicRenderingBarrierVUID(barrier_loc, vvl::DynamicRenderingBarrierError::kImageLayout);
-                local_skip |=
-                    LogError(vuid, image_state.VkHandle(), barrier_loc, "image layout is %s.", string_VkImageLayout(layout));
+                const LogObjectList objlist(cb_state.Handle(), image_state.Handle());
+                local_skip |= LogError(vuid, objlist, barrier_loc, "image layout is %s.", string_VkImageLayout(layout));
             }
             return local_skip;
         });
@@ -1289,9 +1295,9 @@ bool CoreChecks::ValidateHostCopyCurrentLayout(const VkImageLayout expected_layo
     if (check_state.found_range.non_empty()) {
         const VkImageSubresource subres = image_state.subresource_encoder.IndexToVkSubresource(check_state.found_range.begin);
         skip |= LogError(vvl::GetImageImageLayoutVUID(loc), image_state.Handle(), loc,
-                         "is currently %s but expected to be %s for %s (subresource: %s)",
-                         string_VkImageLayout(check_state.found_layout), string_VkImageLayout(expected_layout),
-                         debug_report->FormatHandle(image_state.Handle()).c_str(), string_VkImageSubresource(subres).c_str());
+                         "is %s but %s (subresource: %s) is currently in layout %s", string_VkImageLayout(expected_layout),
+                         debug_report->FormatHandle(image_state.Handle()).c_str(), string_VkImageSubresource(subres).c_str(),
+                         string_VkImageLayout(check_state.found_layout));
     }
     return skip;
 }
